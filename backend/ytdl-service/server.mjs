@@ -5,8 +5,21 @@ import { pipeline } from "node:stream";
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.REX_YTDL_PORT || 4181);
 const yt = new Ytdl({ lang: "en", country: "IN", timeoutMs: 35_000 });
+// Cache extractor metadata, not audio bytes or signed media URLs. YouTube media
+// URLs are short-lived; every stream request still creates a fresh download stream.
 const infoCache = new Map();
-const INFO_TTL_MS = 4 * 60 * 1000;
+const infoInflight = new Map();
+const INFO_TTL_MS = Math.max(30_000, Number(process.env.REX_INFO_CACHE_TTL_MS || 4 * 60 * 1000));
+const INFO_CACHE_MAX = Math.max(32, Number(process.env.REX_INFO_CACHE_MAX || 256));
+
+function pruneInfoCache(now = Date.now()) {
+  for (const [key, entry] of infoCache) {
+    if (now >= entry.expiresAt) infoCache.delete(key);
+  }
+  while (infoCache.size > INFO_CACHE_MAX) {
+    infoCache.delete(infoCache.keys().next().value);
+  }
+}
 
 function json(res, status, body) {
   const data = Buffer.from(JSON.stringify(body));
@@ -23,12 +36,30 @@ function validId(id) {
 }
 
 async function getInfo(id) {
+  const now = Date.now();
   const cached = infoCache.get(id);
-  if (cached && Date.now() - cached.at < INFO_TTL_MS) return cached.info;
-  const info = await yt.getInfo(id);
-  if (infoCache.size > 80) infoCache.delete(infoCache.keys().next().value);
-  infoCache.set(id, { at: Date.now(), info });
-  return info;
+  if (cached && now < cached.expiresAt) {
+    // Refresh LRU position on a hit.
+    infoCache.delete(id);
+    infoCache.set(id, cached);
+    return cached.info;
+  }
+  if (cached) infoCache.delete(id);
+
+  // Collapse simultaneous requests for the same track into one YouTube lookup.
+  const pending = infoInflight.get(id);
+  if (pending) return pending;
+
+  const task = yt.getInfo(id).then((info) => {
+    const insertedAt = Date.now();
+    infoCache.set(id, { info, expiresAt: insertedAt + INFO_TTL_MS });
+    pruneInfoCache(insertedAt);
+    return info;
+  }).finally(() => {
+    infoInflight.delete(id);
+  });
+  infoInflight.set(id, task);
+  return task;
 }
 
 function audioFormats(info) {
