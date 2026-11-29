@@ -35,8 +35,21 @@ const yt = new Ytdl({
   country: "IN",
   timeoutMs: 35_000,
 });
+// Cache extractor metadata only. Never cache audio bytes or reuse signed media
+// URLs beyond this short TTL; every request opens a fresh upstream stream.
 const infoCache = new Map();
-const INFO_TTL_MS = 4 * 60 * 1000;
+const infoInflight = new Map();
+const INFO_TTL_MS = Math.max(30_000, Number(process.env.REX_INFO_CACHE_TTL_MS || 4 * 60 * 1000));
+const INFO_CACHE_MAX = Math.max(32, Number(process.env.REX_INFO_CACHE_MAX || 256));
+
+function pruneInfoCache(now = Date.now()) {
+  for (const [key, entry] of infoCache) {
+    if (now >= entry.expiresAt) infoCache.delete(key);
+  }
+  while (infoCache.size > INFO_CACHE_MAX) {
+    infoCache.delete(infoCache.keys().next().value);
+  }
+}
 
 function allowedOrigin(request) {
   const origin = request.headers.get("origin") || "";
@@ -69,12 +82,29 @@ function validId(id) {
 }
 
 async function getInfo(id) {
+  const now = Date.now();
   const cached = infoCache.get(id);
-  if (cached && Date.now() - cached.at < INFO_TTL_MS) return cached.info;
-  const info = await yt.getInfo(id);
-  if (infoCache.size > 80) infoCache.delete(infoCache.keys().next().value);
-  infoCache.set(id, { at: Date.now(), info });
-  return info;
+  if (cached && now < cached.expiresAt) {
+    infoCache.delete(id);
+    infoCache.set(id, cached);
+    return cached.info;
+  }
+  if (cached) infoCache.delete(id);
+
+  // One extractor call per video ID even when several clients start together.
+  const pending = infoInflight.get(id);
+  if (pending) return pending;
+
+  const task = yt.getInfo(id).then((info) => {
+    const insertedAt = Date.now();
+    infoCache.set(id, { info, expiresAt: insertedAt + INFO_TTL_MS });
+    pruneInfoCache(insertedAt);
+    return info;
+  }).finally(() => {
+    infoInflight.delete(id);
+  });
+  infoInflight.set(id, task);
+  return task;
 }
 
 function selectAudioFormat(info, profile) {
