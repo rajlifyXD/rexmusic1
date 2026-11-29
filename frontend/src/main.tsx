@@ -1,9 +1,13 @@
 import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ConnectedApp from './ConnectedApp';
+import AdminApp from './admin/AdminApp';
+import { installRexConsoleCapture } from './lib/console-buffer';
 import './styles.css';
 import './preview/preview.css';
 import PwaInstallPrompt from './components/PwaInstallPrompt';
+
+installRexConsoleCapture();
 
 function syncStandaloneDisplayMode() {
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches
@@ -36,4 +40,9 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState>
   }
 }
 
-createRoot(document.getElementById('app')!).render(<StrictMode><AppErrorBoundary><><ConnectedApp/><PwaInstallPrompt/></></AppErrorBoundary></StrictMode>);
+const isAdminPath = window.location.pathname.replace(/\/+$/, '') === '/admin';
+createRoot(document.getElementById('app')!).render(
+  <StrictMode>
+    {isAdminPath ? <AdminApp /> : <AppErrorBoundary><><ConnectedApp/><PwaInstallPrompt/></></AppErrorBoundary>}
+  </StrictMode>
+);
