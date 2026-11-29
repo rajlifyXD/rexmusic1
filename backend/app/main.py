@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db, lyrics as ly, supabase_store as sb
+from .cache import cached_call
 from .ytm import art, artist_id, item, items, names, track, ytm
 
 # Optional local-only settings. The .env file is deliberately gitignored and
@@ -289,7 +290,7 @@ def _hydrate_track_artist(track_data: dict) -> dict:
             return track_data
 
     try:
-        response = ytm.get_song(video_id)
+        response = yt_call(ytm.get_song, video_id)
         details = response.get("videoDetails") or response.get("video_details") or {}
         microformat = response.get("microformat") or {}
         microformat = microformat.get("playerMicroformatRenderer") or microformat.get("player_microformat_renderer") or {}
@@ -325,9 +326,9 @@ def _hydrate_stored_tracks(connection, entries: list[dict]) -> list[dict]:
 
 
 def yt_call(fn, *a, **k):
-    """Run a ytmusicapi call; map upstream failures to a clean 502 (unofficial endpoints change)."""
+    """Run/cache safe catalogue metadata calls; never cache upstream failures."""
     try:
-        return fn(*a, **k)
+        return cached_call(fn, *a, **k)
     except Exception as e:
         raise HTTPException(502, f"YouTube Music request failed: {type(e).__name__}: {e}")
 
@@ -686,7 +687,7 @@ def home():
         pass
     charts = None
     try:
-        ch = ytm.get_charts("US")
+        ch = yt_call(ytm.get_charts, "US")
         chart_source = ch.get("songs") or ch.get("videos")
         vids = _hydrate_track_list(items((chart_source or {}).get("items") if isinstance(chart_source, dict) else chart_source))
         arts = items((ch.get("artists") or {}).get("items") if isinstance(ch.get("artists"), dict) else ch.get("artists"))
@@ -695,7 +696,7 @@ def home():
         pass
     moods = []
     try:
-        for sect, lst in ytm.get_mood_categories().items():
+        for sect, lst in yt_call(ytm.get_mood_categories).items():
             moods += [{"title": m["title"], "params": m["params"], "section": sect} for m in lst]
     except Exception:
         pass
@@ -773,7 +774,7 @@ def _artist_profile_for(cid, name):
             return None
         tried.add(candidate_id)
         try:
-            profile = ytm.get_artist(candidate_id)
+            profile = yt_call(ytm.get_artist, candidate_id)
             if isinstance(profile, dict) and (profile.get("name") or profile.get("songs") or profile.get("albums")):
                 return profile, candidate_id
         except Exception as exc:
@@ -786,7 +787,7 @@ def _artist_profile_for(cid, name):
 
     if name.strip():
         try:
-            matches = ytm.search(name.strip(), filter="artists", limit=12) or []
+            matches = yt_call(ytm.search, name.strip(), filter="artists", limit=12) or []
         except Exception as exc:
             last_error = exc
             matches = []
@@ -823,7 +824,7 @@ def _artist_profile_for(cid, name):
 
         def safe_artist_search(category, limit):
             try:
-                results = ytm.search(artist_label or name.strip(), filter=category, limit=limit) or []
+                results = yt_call(ytm.search, artist_label or name.strip(), filter=category, limit=limit) or []
                 return [row for row in results if isinstance(row, dict)]
             except Exception:
                 return []
@@ -871,7 +872,7 @@ def _artist_tracks_from_section(section, fallback=None, limit=100):
     pointer = section.get("browseId") if isinstance(section, dict) else None
     if pointer:
         try:
-            playlist_data = ytm.get_playlist(pointer, limit=limit)
+            playlist_data = yt_call(ytm.get_playlist, pointer, limit=limit)
             playlist_rows = playlist_data.get("tracks") if isinstance(playlist_data, dict) else []
             expanded = [track(row) for row in (playlist_rows or []) if isinstance(row, dict) and row.get("videoId")]
             if expanded:
@@ -887,7 +888,7 @@ def _artist_release_cards(channel_id, section, result_type, order="Popularity"):
     params = section.get("params") if isinstance(section, dict) else None
     if params:
         try:
-            expanded = ytm.get_artist_albums(channel_id, params, limit=100, order=order)
+            expanded = yt_call(ytm.get_artist_albums, channel_id, params, limit=100, order=order)
             if expanded:
                 rows = expanded
         except Exception:
@@ -909,7 +910,7 @@ def artist(cid: str, name: str = ""):
     # A targeted song search is a fallback, not the primary catalogue source.
     if len(song_tracks) <= 3 and artist_name:
         try:
-            searched = ytm.search(artist_name, filter="songs", limit=40) or []
+            searched = yt_call(ytm.search, artist_name, filter="songs", limit=40) or []
             candidates = [track(row) for row in searched
                           if isinstance(row, dict) and row.get("videoId")]
             matching = [entry for entry in candidates
