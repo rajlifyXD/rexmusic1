@@ -4,16 +4,17 @@ import {
   Home, Info, ListMusic, Maximize2, Minimize2, MoreHorizontal, Pause, Play,
   Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, X, Copy, ExternalLink, type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { api, img } from './api';
-import AuthScreen, { RecoveryCodeNotice } from './components/AuthScreen';
+const AuthScreen = lazy(() => import('./components/AuthScreen'));
+const RecoveryCodeNotice = lazy(() => import('./components/AuthScreen').then(module => ({ default: module.RecoveryCodeNotice })));
 import { supabase, supabaseConfigured, type RexSession } from './lib/supabase';
 import type { Track as RexTrack, Card as RexCard, Entity as RexEntity } from './types';
 import { isTrack } from './types';
 import { safeGetItem, safeSetItem } from './lib/storage';
 import { initPlayer, playQueue, playTrack, refreshLikes, reloadCurrentStream, resetPlayerForSignOut, toggle, usePlayerSel } from './player/store';
 import AppShell from './components/AppShell';
-import FullPlayer from './pages/FullPlayer';
+const FullPlayer = lazy(() => import('./pages/FullPlayer'));
 import PlayerErrorBoundary from './components/PlayerErrorBoundary';
 import RexBubbleMaterial from './components/RexBubbleMaterial';
 import { AddToPlaylist, openAddTo } from './components/ui';
@@ -595,6 +596,8 @@ export default function ConnectedApp() {
   const [home, setHome] = useState<BackendHome | null>(null); const [homeLoading, setHomeLoading] = useState(true); const [homeError, setHomeError] = useState('');
   const [library, setLibrary] = useState<BackendLibrary | null>(null); const [libraryLoading, setLibraryLoading] = useState(true);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [fullPlayerLoaded, setFullPlayerLoaded] = useState(false);
+  const openFullPlayer = useCallback(() => { setFullPlayerLoaded(true); setFullPlayerOpen(true); }, []);
   const likedTracks = usePlayerSel(state => state.liked);
   const notify = useCallback((message: string) => setToast(message), []);
   const navigate = useCallback((path: string) => { window.location.hash = `#${path}`; setRoute(routeFromHash()); }, []);
@@ -699,7 +702,7 @@ export default function ConnectedApp() {
   }, []);
 
   if (!authReady) return <div className="rex-splash-screen"><LoadingPage/></div>;
-  if (!supabaseConfigured || !authSession) return <AuthScreen onAuthenticated={code => { if (code) setRecoveryNotice(code); }}/>
+  if (!supabaseConfigured || !authSession) return <Suspense fallback={<div className="rex-splash-screen"><LoadingPage/></div>}><AuthScreen onAuthenticated={code => { if (code) setRecoveryNotice(code); }}/></Suspense>
 
   let page: ReactNode;
   if (route.page === 'home') page = <HomePage username={username} avatar={avatar} onProfile={() => setProfileOpen(true)} navigate={navigate} onToggleFullscreen={toggleFullscreen} isFullscreen={isFullscreen} home={home} library={library} homeLoading={homeLoading} homeError={homeError} onPlay={play} onRetry={() => void refreshHome()}/>;
@@ -713,14 +716,14 @@ export default function ConnectedApp() {
 
   const currentPage = <AnimatePresence mode="wait" initial={false}><motion.div key={route.path} className="rx-route-stage" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .14, ease: 'easeOut' }}>{page}</motion.div></AnimatePresence>;
   return <RexBubbleMaterial>
-    <AppShell path={route.path} navigate={navigate} openPlayer={() => setFullPlayerOpen(true)}>
+    <AppShell path={route.path} navigate={navigate} openPlayer={openFullPlayer}>
       <div className="rx-connected-page"><div className="rx-ambient-glow" aria-hidden="true"/>{currentPage}</div>
     </AppShell>
-    <PlayerErrorBoundary resetKey={fullPlayerOpen} onClose={() => setFullPlayerOpen(false)}><FullPlayer open={fullPlayerOpen} onClose={() => setFullPlayerOpen(false)}/></PlayerErrorBoundary>
+    <PlayerErrorBoundary resetKey={fullPlayerOpen} onClose={() => setFullPlayerOpen(false)}>{fullPlayerLoaded && <Suspense fallback={null}><FullPlayer open={fullPlayerOpen} onClose={() => setFullPlayerOpen(false)}/></Suspense>}</PlayerErrorBoundary>
     <AddToPlaylist/>
     <AnimatePresence>{!cookieChoice && !booting && <CookieConsent onClose={choice => { setCookieChoice(choice); writeStore('rex.preview.cookies', choice); }}/>}</AnimatePresence>
     <AnimatePresence>{profileOpen && <ProfileMenu username={username} avatar={avatar} onSave={saveProfile} onLogout={() => void signOut()} close={() => setProfileOpen(false)} navigate={navigate}/>}</AnimatePresence>
-    {recoveryNotice && <RecoveryCodeNotice code={recoveryNotice} onClose={() => setRecoveryNotice('')}/>}
+    {recoveryNotice && <Suspense fallback={null}><RecoveryCodeNotice code={recoveryNotice} onClose={() => setRecoveryNotice('')}/></Suspense>}
     <AnimatePresence>{toast && <Toast message={toast} onClose={() => setToast('')}/>}</AnimatePresence>
     <AnimatePresence>{booting && <motion.div className="rx-splash-screen" initial={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .48, ease: [0.22, 1, .36, 1] }}><LoadingPage/></motion.div>}</AnimatePresence>
   </RexBubbleMaterial>;
