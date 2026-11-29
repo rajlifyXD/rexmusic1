@@ -36,7 +36,11 @@ const yt = new Ytdl({
   timeoutMs: 35_000,
 });
 const infoCache = new Map();
-const INFO_TTL_MS = 4 * 60 * 1000;
+const infoInflight = new Map();
+// Extractor metadata contains short-lived signed media URLs. Keep this cache
+// deliberately short and bounded; never cache audio bytes or stream responses.
+const INFO_TTL_MS = 90 * 1000;
+const INFO_CACHE_MAX = 256;
 
 function allowedOrigin(request) {
   const origin = request.headers.get("origin") || "";
@@ -69,12 +73,40 @@ function validId(id) {
 }
 
 async function getInfo(id) {
+  const now = Date.now();
   const cached = infoCache.get(id);
-  if (cached && Date.now() - cached.at < INFO_TTL_MS) return cached.info;
-  const info = await yt.getInfo(id);
-  if (infoCache.size > 80) infoCache.delete(infoCache.keys().next().value);
-  infoCache.set(id, { at: Date.now(), info });
-  return info;
+  if (cached && cached.expiresAt > now) {
+    // Refresh LRU order on hits.
+    infoCache.delete(id);
+    infoCache.set(id, cached);
+    return cached.info;
+  }
+  if (cached) infoCache.delete(id);
+
+  // Coalesce simultaneous requests for the same track into one extractor call.
+  const pending = infoInflight.get(id);
+  if (pending) return pending;
+
+  const request = (async () => {
+    const info = await yt.getInfo(id);
+    const storedAt = Date.now();
+    // Opportunistically remove expired entries before evicting a live one.
+    for (const [key, entry] of infoCache) {
+      if (entry.expiresAt <= storedAt) infoCache.delete(key);
+    }
+    while (infoCache.size >= INFO_CACHE_MAX) {
+      infoCache.delete(infoCache.keys().next().value);
+    }
+    infoCache.set(id, { at: storedAt, expiresAt: storedAt + INFO_TTL_MS, info });
+    return info;
+  })();
+
+  infoInflight.set(id, request);
+  try {
+    return await request;
+  } finally {
+    if (infoInflight.get(id) === request) infoInflight.delete(id);
+  }
 }
 
 function selectAudioFormat(info, profile) {
