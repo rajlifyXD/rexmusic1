@@ -1,9 +1,108 @@
 """Thin wrapper around ytmusicapi (unofficial). Normalises results into small JSON shapes."""
+"""Thin wrapper around ytmusicapi with bounded process-local catalogue caching.
+
+Only public catalogue responses are cached. Account data remains in Supabase,
+and cache entries are disposable: a restart simply causes a fresh upstream read.
+"""
 from urllib.parse import quote
+from collections import OrderedDict
+from copy import deepcopy
+from hashlib import sha256
+import json
+import threading
+import time
 
 from ytmusicapi import YTMusic
 
-ytm = YTMusic()  # public, unauthenticated. Authenticated features are optional (see README).
+_raw_ytm = YTMusic()  # public, unauthenticated. Authenticated features are optional (see README).
+
+# Short TTLs for volatile feeds/search; longer TTLs for relatively stable release
+# and artist metadata. No user-specific library or auth response enters this cache.
+_CACHE_TTLS = {
+    "search": 120,
+    "get_search_suggestions": 45,
+    "get_home": 300,
+    "get_charts": 900,
+    "get_mood_categories": 1800,
+    "get_mood_playlists": 900,
+    "get_album": 3600,
+    "get_artist": 1800,
+    "get_artist_albums": 1800,
+    "get_playlist": 600,
+    "get_watch_playlist": 120,
+    "get_song": 900,
+}
+_CACHE_MAX = 512
+_catalog_cache = OrderedDict()
+_catalog_inflight = {}
+_catalog_lock = threading.RLock()
+
+
+def _catalog_key(method, args, kwargs):
+    encoded = json.dumps(
+        [method, args, kwargs], sort_keys=True, separators=(",", ":"), default=str
+    )
+    return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _prune_catalog_cache(now):
+    expired = [key for key, (expires, _) in _catalog_cache.items() if expires <= now]
+    for key in expired:
+        _catalog_cache.pop(key, None)
+    while len(_catalog_cache) > _CACHE_MAX:
+        _catalog_cache.popitem(last=False)
+
+
+class _CachedYTMusic:
+    """Transparent wrapper: same YTMusic methods, bounded TTL + single-flight."""
+
+    def __getattr__(self, name):
+        method = getattr(_raw_ytm, name)
+        ttl = _CACHE_TTLS.get(name)
+        if not callable(method) or ttl is None:
+            return method
+
+        def cached_call(*args, **kwargs):
+            key = _catalog_key(name, args, kwargs)
+            while True:
+                now = time.monotonic()
+                with _catalog_lock:
+                    entry = _catalog_cache.get(key)
+                    if entry and entry[0] > now:
+                        _catalog_cache.move_to_end(key)
+                        return deepcopy(entry[1])
+                    if entry:
+                        _catalog_cache.pop(key, None)
+                    event = _catalog_inflight.get(key)
+                    if event is None:
+                        event = threading.Event()
+                        _catalog_inflight[key] = event
+                        leader = True
+                    else:
+                        leader = False
+
+                if not leader:
+                    event.wait(timeout=40)
+                    continue
+
+                try:
+                    result = method(*args, **kwargs)
+                    snapshot = deepcopy(result)
+                    with _catalog_lock:
+                        _catalog_cache[key] = (time.monotonic() + ttl, snapshot)
+                        _catalog_cache.move_to_end(key)
+                        _prune_catalog_cache(time.monotonic())
+                    return deepcopy(snapshot)
+                finally:
+                    with _catalog_lock:
+                        pending = _catalog_inflight.pop(key, None)
+                        if pending:
+                            pending.set()
+
+        return cached_call
+
+
+ytm = _CachedYTMusic()
 
 
 def art(thumbs, size=544):
