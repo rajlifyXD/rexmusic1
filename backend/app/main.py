@@ -7,13 +7,15 @@ import time
 import threading
 import subprocess
 import re
+import secrets
+import shutil
 from urllib.parse import urlparse
 from pathlib import Path
 from datetime import datetime, timezone
 
 import httpx
 import uvicorn
-from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1294,6 +1296,97 @@ def put_offset(video_id: str, request: Request, body: dict = Body(...)):
         "user_id": user["id"], "track_id": video_id, "position_seconds": offset,
     }, prefer="resolution=merge-duplicates,return=minimal")
     return {"ok": True}
+
+
+# ---------------- private admin diagnostics ----------------
+def _require_admin_token(authorization: str | None) -> None:
+    expected = os.environ.get("REX_ADMIN_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(503, "Admin access is not configured on the backend. Set REX_ADMIN_TOKEN in the server .env.")
+    supplied = authorization[7:].strip() if isinstance(authorization, str) and authorization.lower().startswith("bearer ") else ""
+    if not supplied or not secrets.compare_digest(supplied, expected):
+        raise HTTPException(401, "Invalid admin token.")
+
+
+@app.get("/api/admin/status")
+def admin_status(authorization: str | None = Header(default=None)):
+    _require_admin_token(authorization)
+    base = health()
+    memory = None
+    try:
+        values = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, raw = line.split(":", 1)
+            values[key] = int(raw.strip().split()[0])
+        total = values.get("MemTotal", 0)
+        available = values.get("MemAvailable", values.get("MemFree", 0))
+        if total:
+            memory = {
+                "total_mb": round(total / 1024),
+                "available_mb": round(available / 1024),
+                "used_percent": round(max(0, min(100, (total - available) / total * 100)), 1),
+            }
+    except (OSError, ValueError, IndexError):
+        pass
+
+    disk = None
+    try:
+        usage = shutil.disk_usage("/")
+        disk = {
+            "total_gb": round(usage.total / (1024 ** 3), 1),
+            "free_gb": round(usage.free / (1024 ** 3), 1),
+            "used_percent": round((usage.used / usage.total * 100) if usage.total else 0, 1),
+        }
+    except OSError:
+        pass
+
+    uptime_seconds = None
+    try:
+        uptime_seconds = round(float(Path("/proc/uptime").read_text().split()[0]))
+    except (OSError, ValueError, IndexError):
+        pass
+
+    try:
+        load_average = list(os.getloadavg())
+    except (AttributeError, OSError):
+        load_average = None
+
+    return {
+        **base,
+        "uptime_seconds": uptime_seconds,
+        "load_average": load_average,
+        "memory": memory,
+        "disk": disk,
+    }
+
+
+@app.get("/api/admin/logs")
+def admin_logs(
+    authorization: str | None = Header(default=None),
+    lines: int = Query(default=200, ge=1, le=500),
+):
+    _require_admin_token(authorization)
+    try:
+        result = subprocess.run(
+            ["journalctl", "-u", "rex-backend.service", "-n", str(lines), "--no-pager", "-o", "short-iso-precise"],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr or "systemd journal is unavailable").strip()[:500]
+            return {"logs": [], "source": "systemd", "notice": detail}
+        entries = []
+        for raw in result.stdout.splitlines():
+            parts = raw.split(" ", 1)
+            entries.append({
+                "time": parts[0] if len(parts) > 1 else "",
+                "message": parts[1] if len(parts) > 1 else raw,
+            })
+        return {"logs": entries, "source": "systemd"}
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"logs": [], "source": "systemd", "notice": f"Could not read system journal: {type(exc).__name__}"}
 
 
 # ---------------- frontend (SPA) ----------------
