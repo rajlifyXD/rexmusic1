@@ -65,7 +65,7 @@ export default function AdminApp() {
 
   useEffect(() => {
     if (token) void refresh(true);
-  }, []); // Restore a session-scoped admin token once on page load.
+  }, [token, refresh]);
   useEffect(() => {
     if (!authenticated) return;
     const timer = window.setInterval(() => void refresh(false), 5000);
@@ -86,7 +86,6 @@ export default function AdminApp() {
     setToken(draft.trim());
     sessionStorage.setItem(TOKEN_KEY, draft.trim());
     setError('');
-    window.setTimeout(() => void refresh(true), 0);
   }
   function signOut() {
     sessionStorage.removeItem(TOKEN_KEY); setToken(''); setAuthenticated(false); setStatus(null); setServerLogs([]);
