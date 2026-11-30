@@ -160,7 +160,7 @@ export default function AdminApp() {
       <div className="rex-admin-log-toolbar"><div><span className="rex-admin-dot"/> AUTO-REFRESH · 5 SEC</div><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All levels</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Info</option><option value="debug">Debug</option></select><button onClick={()=>void refresh(true)}><RefreshCw size={14}/> Refresh</button></div>
       <div className="rex-admin-log-list">
         {filtered.length ? filtered.slice().reverse().map((log, index) => {
-          const level = 'level' in log ? log.level : /error|exception|traceback|critical/i.test(log.message) ? 'error' : /warn/i.test(log.message) ? 'warn' : 'info';
+          const level = 'level' in log ? String(log.level) : /error|exception|traceback|critical/i.test(String(log.message)) ? 'error' : /warn/i.test(String(log.message)) ? 'warn' : 'info';
           const time = 'time' in log ? formatTime(log.time) : '';
           return <div className="rex-admin-log-row" key={`${time}-${index}`}><time>{time}</time><span className={`rex-log-level level-${level}`}>{level}</span><pre>{String(log.message ?? '')}</pre></div>;
         }) : <div className="rex-admin-empty"><CircleHelp size={22}/><span>No matching logs in this window.</span></div>}
