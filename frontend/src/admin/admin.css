@@ -37,3 +37,45 @@ body:has(.rex-admin),body:has(.rex-admin-login){height:auto;min-height:100%;over
 #app:has(.rex-admin),#app:has(.rex-admin-login){min-height:100vh;}
 .rex-admin{min-height:100vh;overflow:visible;}
 .rex-admin-login{min-height:100vh;}
+
+/* Hard reset the fixed music-app viewport when the admin console is mounted.
+   The dashboard must scroll as a normal document on desktop and touch devices. */
+html:has(#app .rex-admin),
+html:has(#app .rex-admin-login),
+body:has(#app .rex-admin),
+body:has(#app .rex-admin-login) {
+  position: static !important;
+  inset: auto !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: 100% !important;
+  max-height: none !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: auto;
+  touch-action: pan-y;
+}
+body:has(#app .rex-admin),
+body:has(#app .rex-admin-login) {
+  display: block !important;
+}
+#app:has(.rex-admin),
+#app:has(.rex-admin-login) {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 100vh !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+.rex-admin,
+.rex-admin-login {
+  position: relative;
+  width: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible !important;
+  touch-action: pan-y;
+}

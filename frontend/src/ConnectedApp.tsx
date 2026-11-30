@@ -677,6 +677,30 @@ export default function ConnectedApp() {
     return () => { document.removeEventListener('fullscreenchange', sync); window.removeEventListener('pageshow', sync); media?.removeEventListener?.('change', sync); };
   }, []);
   useEffect(() => { document.querySelector('.scroller')?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }); }, [route.path]);
+
+  // Treat the Android/iOS system Back action as closing the player overlay first.
+  // A temporary history entry prevents the standalone PWA from exiting while
+  // the full player is open; app-controlled close removes that entry cleanly.
+  useEffect(() => {
+    if (!fullPlayerOpen) return;
+    let consumedByPopState = false;
+    window.history.pushState(
+      { ...(window.history.state && typeof window.history.state === 'object' ? window.history.state : {}), rexPlayerOverlay: true },
+      '',
+      window.location.href,
+    );
+    const handlePlayerBack = () => {
+      consumedByPopState = true;
+      setFullPlayerOpen(false);
+    };
+    window.addEventListener('popstate', handlePlayerBack);
+    return () => {
+      window.removeEventListener('popstate', handlePlayerBack);
+      if (!consumedByPopState && window.history.state?.rexPlayerOverlay) {
+        window.history.back();
+      }
+    };
+  }, [fullPlayerOpen]);
   useEffect(() => { if (route.page !== 'loading') return; const timer = window.setTimeout(() => navigate('/'), 1500); return () => window.clearTimeout(timer); }, [route.page, navigate]);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => { const target = event.target as HTMLElement; if (event.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName) && target.getAttribute('role') !== 'slider') { event.preventDefault(); void toggle(); } };
