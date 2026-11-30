@@ -1,0 +1,13 @@
+# Environment files and authentication secrets
+.env
+.env.*
+!.env.example
+secrets/
+**/secrets/
+
+# Dependencies, databases, caches and local runtime data
+**/node_modules/
+**/__pycache__/
+*.py[cod]
+*.db
+/data/
