@@ -285,11 +285,24 @@ async def p_ytmusic(c: Ctx, http):
                     we = we / 1000
                 if wt and ws is not None:
                     words.append({"text": wt, "start": ws, "end": we})
-            normalised.append({"text": g(line, "text"),
-                               "start": None if g(line, "start_time") is None else g(line, "start_time") / 1000,
-                               "end": None if g(line, "end_time") is None else g(line, "end_time") / 1000,
-                               "words": words})
-        res = from_timed(normalised)
+
+            line_start = g(line, "start_time")
+            line_end = g(line, "end_time")
+            if line_start is not None:
+                line_start = line_start / 1000
+            else:
+                line_start = g(line, "start")
+                if line_start is not None and line_start > 20000:
+                    line_start = line_start / 1000
+            if line_end is not None:
+                line_end = line_end / 1000
+            else:
+                line_end = g(line, "end")
+                if line_end is not None and line_end > 20000:
+                    line_end = line_end / 1000
+            normalised.append({"text": g(line, "text"), "start": line_start,
+                               "end": line_end, "words": words})
+        res = to_seconds_guard(from_timed(normalised))
     else:
         res = parse_plain(ly or "")
     return res and {**res, "source": "YouTube Music", "attribution": src}
