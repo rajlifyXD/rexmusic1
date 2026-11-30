@@ -11,6 +11,7 @@ type AdminStatus = {
   disk: { total_gb: number; free_gb: number; used_percent: number } | null;
 };
 type ServerLog = { time: string; message: string };
+type AdminMetrics = { active_listeners: number; listeners: { id: string; username: string; display_name: string; avatar: string; last_seen: number }[]; streams_running: number; streams: { video_id: string; started_at: number; elapsed_seconds: number }[]; registered_users: number; users: { id: string; username: string; display_name: string; created_at?: string; last_sign_in_at?: string; confirmed: boolean }[]; users_notice?: string | null };
 type Tab = 'server' | 'browser';
 const TOKEN_KEY = 'rex.admin.token.session';
 
@@ -26,6 +27,7 @@ export default function AdminApp() {
   const [draft, setDraft] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
   const [status, setStatus] = useState<AdminStatus | null>(null);
+  const [metrics, setMetrics] = useState<AdminMetrics | null>(null);
   const [serverLogs, setServerLogs] = useState<ServerLog[]>([]);
   const [browserLogs, setBrowserLogs] = useState<RexConsoleEntry[]>(readRexConsoleLogs);
   const [tab, setTab] = useState<Tab>('server');
@@ -66,12 +68,19 @@ export default function AdminApp() {
   useEffect(() => {
     if (token) void refresh(true);
   }, [token, refresh]);
+  const refreshMetrics = useCallback(async () => {
+    if (!token) return;
+    try { setMetrics(await request('/api/admin/metrics') as AdminMetrics); } catch { /* Retain last good snapshot. */ }
+  }, [request, token]);
+
   useEffect(() => {
     if (!authenticated) return;
+    void refreshMetrics();
+    const metricsTimer = window.setInterval(() => void refreshMetrics(), 30_000);
     const timer = window.setInterval(() => void refresh(false), 5000);
     const browserTimer = window.setInterval(() => setBrowserLogs(readRexConsoleLogs()), 2000);
-    return () => { window.clearInterval(timer); window.clearInterval(browserTimer); };
-  }, [authenticated, refresh]);
+    return () => { window.clearInterval(timer); window.clearInterval(browserTimer); window.clearInterval(metricsTimer); };
+  }, [authenticated, refresh, refreshMetrics]);
 
   const allLogs = tab === 'server' ? serverLogs : browserLogs;
   const filtered = useMemo(() => allLogs.filter(log => {
@@ -98,12 +107,12 @@ export default function AdminApp() {
       <h1>Admin console</h1>
       <p>Private operations dashboard for rexmusic.site.</p>
       <form onSubmit={signIn}>
-        <label htmlFor="rex-admin-token">Admin access token</label>
-        <input id="rex-admin-token" type="password" autoComplete="current-password" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Enter your server admin token"/>
+        <label htmlFor="rex-admin-token">Admin password</label>
+        <input id="rex-admin-token" type="password" autoComplete="current-password" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Enter your private admin password"/>
         <button type="submit" disabled={!draft.trim() || loading}>{loading ? 'Connecting…' : 'Unlock dashboard'} <ArrowUpRight size={16}/></button>
       </form>
       {error && <div className="rex-admin-error"><AlertTriangle size={15}/>{error}</div>}
-      <small>Access is verified by the REX backend. The token stays in this browser tab only.</small>
+      <small>Access is verified by the REX backend. Your password is sent only to the REX API over HTTPS and kept in this tab session.</small>
       <a href="https://rexmusic.site">← Back to REX Music</a>
     </div>
   </main>;
@@ -113,13 +122,33 @@ export default function AdminApp() {
       <a className="rex-admin-brand" href="https://rexmusic.site">REX<span> / CONTROL</span></a>
       <div className="rex-admin-top-actions"><span className="rex-admin-live"><i/> LIVE MONITOR</span><button onClick={() => void refresh(true)} title="Refresh"><RefreshCw size={16}/></button><button onClick={signOut} title="Lock admin"><LockKeyhole size={16}/></button></div>
     </header>
-    <section className="rex-admin-heading"><div><span className="rex-admin-eyebrow">OPERATIONS / OVERVIEW</span><h1>Control room<span>.</span></h1><p>Live health, server output and browser diagnostics for REX.</p></div><div className="rex-admin-updated"><Clock3 size={14}/> {lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : 'Connecting…'}</div></section>
+    <section className="rex-admin-heading"><div><span className="rex-admin-eyebrow">OPERATIONS / OVERVIEW</span><h1>Control room<span>.</span></h1><p>Live listeners, playback streams, account activity and infrastructure diagnostics.</p></div><div className="rex-admin-updated"><Clock3 size={14}/> {lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : 'Connecting…'}</div></section>
     {error && <div className="rex-admin-error rex-admin-banner"><AlertTriangle size={16}/>{error}</div>}
     <section className="rex-admin-stats">
       <article><div className="rex-admin-stat-icon"><Server size={18}/></div><span>API SERVICE</span><strong className={status?.ok ? 'is-good' : 'is-bad'}>{status?.ok ? 'Operational' : 'Checking'}</strong><small>{status?.service || 'Waiting for backend'}</small></article>
       <article><div className="rex-admin-stat-icon"><Wifi size={18}/></div><span>STREAM ENGINE</span><strong className={status?.streaming === 'ready' ? 'is-good' : 'is-bad'}>{status?.streaming || 'Checking'}</strong><small>{status?.engine || 'ytdl-core'}</small></article>
       <article><div className="rex-admin-stat-icon"><Cpu size={18}/></div><span>MEMORY</span><strong>{status?.memory ? `${status.memory.used_percent}%` : '—'}</strong><small>{status?.memory ? `${status.memory.available_mb} MB available` : 'Unavailable'}</small><div className="rex-admin-meter"><i style={{width:`${status?.memory?.used_percent || 0}%`}}/></div></article>
       <article><div className="rex-admin-stat-icon"><HardDrive size={18}/></div><span>DISK</span><strong>{status?.disk ? `${status.disk.used_percent}%` : '—'}</strong><small>{status?.disk ? `${status.disk.free_gb} GB free` : 'Unavailable'}</small><div className="rex-admin-meter"><i style={{width:`${status?.disk?.used_percent || 0}%`}}/></div></article>
+    </section>
+    <section className="rex-admin-live-grid">
+      <article className="rex-admin-live-card rex-admin-live-primary">
+        <div className="rex-admin-live-card-head"><span className="rex-admin-eyebrow">LIVE AUDIENCE</span><span className="rex-admin-live"><i/> LIVE</span></div>
+        <strong>{metrics?.active_listeners ?? '—'}</strong><b>Active listeners</b>
+        <small>Signed-in accounts seen within the last 90 seconds</small>
+        <div className="rex-admin-live-list">{(metrics?.listeners ?? []).slice(0,8).map(person => <div className="rex-admin-person" key={person.id}><span className="rex-admin-avatar">{(person.display_name || person.username).slice(0,1).toUpperCase()}</span><span><b>{person.display_name}</b><small>@{person.username}</small></span><em>ONLINE</em></div>)}{metrics && metrics.listeners.length === 0 && <div className="rex-admin-no-data">No active signed-in listeners right now.</div>}</div>
+      </article>
+      <article className="rex-admin-live-card">
+        <div className="rex-admin-live-card-head"><span className="rex-admin-eyebrow">PLAYBACK</span><span className="rex-admin-live"><i/> LIVE</span></div>
+        <strong>{metrics?.streams_running ?? '—'}</strong><b>Streams running</b>
+        <small>Concurrent audio responses currently being served</small>
+        <div className="rex-admin-live-list">{(metrics?.streams ?? []).slice(0,8).map((stream,index) => <div className="rex-admin-stream" key={stream.video_id + index}><span className="rex-admin-stream-wave">♫</span><span><b>{stream.video_id}</b><small>Streaming for {stream.elapsed_seconds}s</small></span><em>PLAYING</em></div>)}{metrics && metrics.streams.length === 0 && <div className="rex-admin-no-data">No audio streams running at this moment.</div>}</div>
+      </article>
+    </section>
+    <section className="rex-admin-users">
+      <div className="rex-admin-users-head"><div><span className="rex-admin-eyebrow">ACCOUNT DIRECTORY</span><h2>Everyone on REX</h2><p>{metrics?.registered_users ?? "—"} registered accounts · private admin view</p></div><span className="rex-admin-user-count">{metrics?.registered_users ?? "—"} USERS</span></div>
+      {metrics?.users_notice && <div className="rex-admin-error"><AlertTriangle size={15}/>{metrics.users_notice}</div>}
+      <div className="rex-admin-user-table-wrap"><table className="rex-admin-user-table"><thead><tr><th>LISTENER</th><th>USERNAME</th><th>LAST SIGN IN</th><th>ACCOUNT</th></tr></thead><tbody>{(metrics?.users ?? []).map(user => <tr key={user.id}><td><b>{user.display_name}</b></td><td>@{user.username}</td><td>{user.last_sign_in_at ? formatTime(user.last_sign_in_at) : "Never"}</td><td><span className={user.confirmed ? "rex-admin-confirmed" : "rex-admin-pending"}>{user.confirmed ? "CONFIRMED" : "PENDING"}</span></td></tr>)}{metrics && metrics.users.length === 0 && <tr><td colSpan={4} className="rex-admin-no-data">No accounts returned.</td></tr>}</tbody></table></div>
+      <div className="rex-admin-directory-foot">Account details are fetched from Supabase Auth and REX profiles. No passwords or recovery codes are exposed.</div>
     </section>
     <section className="rex-admin-details">
       <div><span>DATABASE</span><strong>{status?.database === 'ready' ? <CheckCircle2/> : <XCircle/>}{status?.database || '—'}</strong></div>
