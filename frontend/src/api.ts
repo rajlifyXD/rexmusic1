@@ -98,6 +98,7 @@ export const recoverImage = (image: HTMLImageElement, original?: string) => {
 };
 
 export const api = {
+  presence: () => req<{ ok: boolean }>('/api/presence', { method: 'POST' }),
   auth: {
     register: (username: string, password: string) => req<{ email: string; username: string; recoveryCode: string }>('/api/auth/register', j('POST', { username, password })),
     recover: (username: string, recoveryCode: string, newPassword: string) => req<{ email: string; username: string; recoveryCode: string }>('/api/auth/recover', j('POST', { username, recoveryCode, newPassword })),
