@@ -613,6 +613,16 @@ export default function ConnectedApp() {
   }, []);
 
   useEffect(() => { void refreshLibrary(); }, [likedTracks, authSession?.user.id, refreshLibrary]);
+
+  // Signed-in presence heartbeat; admin telemetry expires tabs after 90 seconds.
+  useEffect(() => {
+    if (!authSession) return;
+    let active = true;
+    const beat = () => { if (active) void api.presence().catch(() => undefined); };
+    beat();
+    const timer = window.setInterval(beat, 25_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [authSession?.user.id]);
   useEffect(() => {
     const refresh = () => { void refreshLibrary(); };
     window.addEventListener('rex-library-updated', refresh);
