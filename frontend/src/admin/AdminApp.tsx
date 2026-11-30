@@ -23,6 +23,15 @@ function formatUptime(seconds: number | null) {
 function formatTime(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString(); }
 
 export default function AdminApp() {
+  useEffect(() => {
+    document.documentElement.classList.add('rex-admin-page');
+    document.body.classList.add('rex-admin-page');
+    return () => {
+      document.documentElement.classList.remove('rex-admin-page');
+      document.body.classList.remove('rex-admin-page');
+    };
+  }, []);
+
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) || '');
   const [draft, setDraft] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
