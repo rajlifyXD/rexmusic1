@@ -380,13 +380,13 @@ def _version_tags(value: str) -> frozenset[str]:
         text = text.replace(source, target)
     tags = set()
     for pattern, tag in [
-        (r"\bremix\\b", "remix"), (r"\blive\\b", "live"),
-        (r"\bacoustic\\b", "acoustic"), (r"\binstrumental\\b", "instrumental"),
-        (r"\bcover\\b", "cover"), (r"\bkaraoke\\b", "karaoke"),
-        (r"\bsped\\b", "sped"), (r"\bslowed\\b", "slowed"),
-        (r"\bradio\\b", "radio"), (r"\bextended\\b", "extended"),
-        (r"\bedit\\b", "edit"), (r"\bremaster(?:ed)?\\b", "remaster"),
-        (r"\bnightcore\\b", "nightcore"),
+        (r"\bremix\b", "remix"), (r"\blive\b", "live"),
+        (r"\bacoustic\b", "acoustic"), (r"\binstrumental\b", "instrumental"),
+        (r"\bcover\b", "cover"), (r"\bkaraoke\b", "karaoke"),
+        (r"\bsped\b", "sped"), (r"\bslowed\b", "slowed"),
+        (r"\bradio\b", "radio"), (r"\bextended\b", "extended"),
+        (r"\bedit\b", "edit"), (r"\bremaster(?:ed)?\b", "remaster"),
+        (r"\bnightcore\b", "nightcore"),
     ]:
         if re.search(pattern, text):
             tags.add(tag)
