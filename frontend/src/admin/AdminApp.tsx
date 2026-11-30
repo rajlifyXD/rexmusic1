@@ -162,7 +162,7 @@ export default function AdminApp() {
         {filtered.length ? filtered.slice().reverse().map((log, index) => {
           const level = 'level' in log ? log.level : /error|exception|traceback|critical/i.test(log.message) ? 'error' : /warn/i.test(log.message) ? 'warn' : 'info';
           const time = 'time' in log ? formatTime(log.time) : '';
-          return <div className="rex-admin-log-row" key={'id' in log ? log.id : `${time}-${index}`}><time>{time}</time><span className={`rex-log-level level-${level}`}>{level}</span><pre>{log.message}</pre></div>;
+          return <div className="rex-admin-log-row" key={`${time}-${index}`}><time>{time}</time><span className={`rex-log-level level-${level}`}>{level}</span><pre>{String(log.message ?? '')}</pre></div>;
         }) : <div className="rex-admin-empty"><CircleHelp size={22}/><span>No matching logs in this window.</span></div>}
       </div>
       <footer><span>{filtered.length} entries shown · {tab==='server'?'systemd journal':'this browser session'}</span><span>REX ADMIN / PRIVATE</span></footer>
