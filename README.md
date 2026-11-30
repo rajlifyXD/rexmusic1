@@ -44,7 +44,7 @@ The frontend Vercel project uses `frontend` as its Root Directory and `VITE_API_
 
 ## Admin console setup
 
-Set a long random `REX_ADMIN_TOKEN` in the Oracle backend `.env` file. Never put this value in a `VITE_*` variable or commit it to GitHub. The admin console at https://rexmusic.site/admin asks for this token and stores it only in the current browser tab. Server logs are read from `journalctl -u rex-backend.service`; browser console diagnostics are captured locally on the device that opens REX.
+Set a long random `REX_ADMIN_TOKEN` in the Oracle backend `.env` file. Never put this value in a `VITE_*` variable or commit it to GitHub. The admin console is served at https://admin.rexmusic.site (also https://rexmusic.site/admin) and asks for this token and stores it only in the current browser tab. Server logs are read from `journalctl -u rex-backend.service`; browser console diagnostics are captured locally on the device that opens REX. The private dashboard also shows signed-in users, active listener heartbeats (90-second window), and concurrent audio responses. Presence requires a signed-in client to keep the app open; stream counts are per active backend response and reset on server restart.
 
 ## Supabase setup
 
