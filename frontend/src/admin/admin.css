@@ -30,3 +30,25 @@
 .rex-admin-pending{color:#e8bd7d}
 .rex-admin-directory-foot{color:#777984;font-size:10px;margin-top:12px}
 @media(max-width:760px){.rex-admin-live-grid{grid-template-columns:1fr}.rex-admin-live-card{padding:16px}.rex-admin-live-card>strong{font-size:36px}}
+
+
+/* Admin route owns document scrolling; the music app shell may lock body scroll. */
+html.rex-admin-page,
+body.rex-admin-page {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+}
+body.rex-admin-page #app {
+  height: auto !important;
+  min-height: 100svh !important;
+  overflow: visible !important;
+}
+.rex-admin {
+  min-height: 100svh;
+  height: auto !important;
+  overflow: visible !important;
+  padding-bottom: max(48px, env(safe-area-inset-bottom));
+}
