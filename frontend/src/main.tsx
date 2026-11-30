@@ -40,7 +40,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState>
   }
 }
 
-const isAdminPath = window.location.pathname.replace(/\/+$/, '') === '/admin';
+const isAdminPath = window.location.pathname.replace(/\/+$/, '') === '/admin' || window.location.hostname === 'admin.rexmusic.site';
 createRoot(document.getElementById('app')!).render(
   <StrictMode>
     {isAdminPath ? <AdminApp /> : <AppErrorBoundary><><ConnectedApp/><PwaInstallPrompt/></></AppErrorBoundary>}
