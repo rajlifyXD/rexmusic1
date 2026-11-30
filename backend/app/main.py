@@ -73,6 +73,14 @@ app.add_middleware(
     expose_headers=["Accept-Ranges", "Content-Length", "Content-Range", "ETag", "Last-Modified"],
 )
 
+
+# Private presence and stream telemetry. Presence is refreshed by signed-in clients;
+# stale browser tabs are removed automatically after 90 seconds.
+_ADMIN_PRESENCE: dict[str, dict] = {}
+_ADMIN_PRESENCE_LOCK = threading.Lock()
+_ACTIVE_STREAMS: dict[str, dict] = {}
+_ACTIVE_STREAMS_LOCK = threading.Lock()
+
 # ---------------- required @distube/ytdl-core v5 sidecar ----------------
 _YTDL_PORT = int(os.environ.get("REX_YTDL_PORT", "4181"))
 _YTDL_BASE = f"http://127.0.0.1:{_YTDL_PORT}"
@@ -202,11 +210,17 @@ async def _proxy_ytdl_stream(video_id: str, request: Request, quality: str):
     }
     response_headers["Cache-Control"] = "no-store"
 
+    stream_key = secrets.token_hex(10)
+    with _ACTIVE_STREAMS_LOCK:
+        _ACTIVE_STREAMS[stream_key] = {"video_id": video_id, "started_at": time.time()}
+
     async def relay():
         try:
             async for chunk in upstream.aiter_raw():
                 yield chunk
         finally:
+            with _ACTIVE_STREAMS_LOCK:
+                _ACTIVE_STREAMS.pop(stream_key, None)
             await upstream.aclose()
             await client.aclose()
 
@@ -1299,6 +1313,23 @@ def put_offset(video_id: str, request: Request, body: dict = Body(...)):
 
 
 # ---------------- private admin diagnostics ----------------
+@app.post("/api/presence")
+def presence_heartbeat(request: Request):
+    user = sb.current_user(request)
+    profile = sb.client_profile(user)
+    now = time.time()
+    with _ADMIN_PRESENCE_LOCK:
+        _ADMIN_PRESENCE[user["id"]] = {
+            "id": user["id"],
+            "username": profile.get("username", "listener"),
+            "display_name": profile.get("displayName", "Listener"),
+            "avatar": profile.get("avatar", "rex-portrait-01"),
+            "last_seen": now,
+        }
+    return {"ok": True}
+
+
+
 def _require_admin_token(authorization: str | None) -> None:
     expected = os.environ.get("REX_ADMIN_TOKEN", "").strip()
     if not expected:
@@ -1357,6 +1388,59 @@ def admin_status(authorization: str | None = Header(default=None)):
         "load_average": load_average,
         "memory": memory,
         "disk": disk,
+    }
+
+
+@app.get("/api/admin/metrics")
+def admin_metrics(authorization: str | None = Header(default=None)):
+    _require_admin_token(authorization)
+    now = time.time()
+    with _ADMIN_PRESENCE_LOCK:
+        for uid, row in list(_ADMIN_PRESENCE.items()):
+            if now - row["last_seen"] > 90:
+                _ADMIN_PRESENCE.pop(uid, None)
+        listeners = sorted(_ADMIN_PRESENCE.values(), key=lambda row: row["last_seen"], reverse=True)
+    with _ACTIVE_STREAMS_LOCK:
+        streams = [
+            {"video_id": row["video_id"], "started_at": row["started_at"],
+             "elapsed_seconds": max(0, int(now - row["started_at"]))}
+            for row in _ACTIVE_STREAMS.values()
+        ]
+
+    users = []
+    users_notice = None
+    try:
+        auth_data = sb.request("/auth/v1/admin/users?page=1&per_page=1000", admin=True)
+        auth_users = auth_data.get("users", []) if isinstance(auth_data, dict) else []
+        profiles = sb.admin_rest("profiles", params={
+            "select": "id,username,display_name,avatar_key",
+            "limit": "1000",
+        }) or []
+        by_id = {row.get("id"): row for row in profiles}
+        for account in auth_users:
+            profile = by_id.get(account.get("id"), {})
+            metadata = account.get("user_metadata") or {}
+            users.append({
+                "id": account.get("id"),
+                "username": profile.get("username") or metadata.get("rex_username") or "listener",
+                "display_name": profile.get("display_name") or profile.get("username") or "Listener",
+                "created_at": account.get("created_at"),
+                "last_sign_in_at": account.get("last_sign_in_at"),
+                "confirmed": bool(account.get("email_confirmed_at")),
+            })
+        users.sort(key=lambda row: row.get("last_sign_in_at") or row.get("created_at") or "", reverse=True)
+    except Exception as exc:
+        users_notice = f"User directory unavailable ({type(exc).__name__}). Check Supabase service-role permissions."
+
+    return {
+        "active_listeners": len(listeners),
+        "listeners": listeners,
+        "streams_running": len(streams),
+        "streams": streams,
+        "registered_users": len(users),
+        "users": users,
+        "users_notice": users_notice,
+        "presence_window_seconds": 90,
     }
 
 
