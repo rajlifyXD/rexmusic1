@@ -1,10 +1,21 @@
 import { createServer } from "node:http";
+import { existsSync, readFileSync } from "node:fs";
 import { Ytdl } from "@distube/ytdl-core";
 import { pipeline } from "node:stream";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.REX_YTDL_PORT || 4181);
-const yt = new Ytdl({ lang: "en", country: "IN", timeoutMs: 35_000 });
+// Keep YouTube cookies outside Git. Set REX_YTDL_COOKIES_FILE to override the path.
+const cookiePath = process.env.REX_YTDL_COOKIES_FILE || "/home/ubuntu/rexmusic1/secrets/cookies.txt";
+const cookie = existsSync(cookiePath) ? readFileSync(cookiePath, "utf8").trim() : "";
+if (!cookie) console.warn("[REX YTDL] No cookies file found; continuing without cookies.");
+
+const yt = new Ytdl({
+  ...(cookie ? { cookie } : {}),
+  lang: "en",
+  country: "IN",
+  timeoutMs: 35_000,
+});
 const infoCache = new Map();
 const infoInflight = new Map();
 // Extractor metadata contains short-lived signed media URLs. Keep this cache
