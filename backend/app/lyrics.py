@@ -354,6 +354,54 @@ async def p_betterlyrics(c: Ctx, http):
     return None
 
 
+def _version_tags(value: str) -> frozenset[str]:
+    """Keep alternate editions distinct so a remix never inherits the original's lyrics."""
+    text = (value or "").casefold()
+    aliases = {
+        "remixed": "remix", "re-mix": "remix", "radio edit": "radio",
+        "extended mix": "extended", "acoustic version": "acoustic",
+        "live version": "live", "sped-up": "sped", "speed up": "sped",
+        "slowed + reverb": "slowed", "slowed and reverbed": "slowed",
+    }
+    for source, target in aliases.items():
+        text = text.replace(source, target)
+    tags = set()
+    for pattern, tag in [
+        (r"\\bremix\\b", "remix"), (r"\\blive\\b", "live"),
+        (r"\\bacoustic\\b", "acoustic"), (r"\\binstrumental\\b", "instrumental"),
+        (r"\\bcover\\b", "cover"), (r"\\bkaraoke\\b", "karaoke"),
+        (r"\\bsped\\b", "sped"), (r"\\bslowed\\b", "slowed"),
+        (r"\\bradio\\b", "radio"), (r"\\bextended\\b", "extended"),
+        (r"\\bedit\\b", "edit"), (r"\\bremaster(?:ed)?\\b", "remaster"),
+        (r"\\bnightcore\\b", "nightcore"),
+    ]:
+        if re.search(pattern, text):
+            tags.add(tag)
+    return frozenset(tags)
+
+
+def _lrclib_candidate_matches(item: dict, c: Ctx) -> bool:
+    candidate_title = item.get("trackName") or ""
+    candidate_artist = item.get("artistName") or ""
+    if not candidate_title or not candidate_artist:
+        return False
+    # Never cross-match an explicitly versioned track with a different edition.
+    if _version_tags(candidate_title) != _version_tags(c.title):
+        return False
+    title_score = difflib.SequenceMatcher(None, candidate_title.casefold(), c.title.casefold()).ratio()
+    artist_score = difflib.SequenceMatcher(None, candidate_artist.casefold(), c.artist.casefold()).ratio()
+    if title_score < 0.84 or artist_score < 0.72:
+        return False
+    candidate_duration = item.get("duration")
+    if c.duration and candidate_duration:
+        try:
+            if abs(float(candidate_duration) - float(c.duration)) > 18:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 async def p_lrclib(c: Ctx, http):
     params = {"track_name": c.title, "artist_name": c.artist}
     if c.album:
@@ -370,19 +418,21 @@ async def p_lrclib(c: Ctx, http):
     # Prefer LRCLIB's exact lookup (including duration/album), then use its
     # public search endpoint when catalogue metadata differs slightly.
     data = await checked(await http.get(LRCLIB_URL, params=params))
+    if not isinstance(data, dict) or not _lrclib_candidate_matches(data, c):
+        data = None
     if not data:
         query = " ".join(part for part in (c.title, c.artist) if part)
         results = await checked(await http.get("https://lrclib.net/api/search", params={"q": query}))
         if isinstance(results, list) and results:
-            def score(item):
-                title = difflib.SequenceMatcher(None, (item.get("trackName") or "").casefold(), c.title.casefold()).ratio()
-                artist = difflib.SequenceMatcher(None, (item.get("artistName") or "").casefold(), c.artist.casefold()).ratio()
-                duration = item.get("duration")
-                duration_score = 1.0 if not c.duration or not duration else max(0.0, 1 - abs(float(duration) - c.duration) / 30)
-                return title * 0.55 + artist * 0.35 + duration_score * 0.10
-            data = max(results, key=score)
-            if score(data) < 0.62:
-                data = None
+            candidates = [item for item in results if isinstance(item, dict) and _lrclib_candidate_matches(item, c)]
+            if candidates:
+                def score(item):
+                    title = difflib.SequenceMatcher(None, (item.get("trackName") or "").casefold(), c.title.casefold()).ratio()
+                    artist = difflib.SequenceMatcher(None, (item.get("artistName") or "").casefold(), c.artist.casefold()).ratio()
+                    duration = item.get("duration")
+                    duration_score = 1.0 if not c.duration or not duration else max(0.0, 1 - abs(float(duration) - c.duration) / 18)
+                    return title * 0.55 + artist * 0.35 + duration_score * 0.10
+                data = max(candidates, key=score)
     if not isinstance(data, dict):
         return None
     res = parse_lrc(data.get("syncedLyrics") or "") or parse_plain(data.get("plainLyrics") or "")
@@ -393,7 +443,9 @@ PROVIDERS = {"ytmusic": p_ytmusic, "liriqo": p_liriqo, "betterlyrics": p_betterl
 
 
 async def lookup(ytm, video_id, title, artist, album="", duration=0, order=None, force=False):
-    key = video_id
+    # Include metadata in the cache key: the same video ID can be requested
+    # with corrected title/artist/duration metadata after a search result changes.
+    key = "|".join((video_id, title.casefold().strip(), artist.casefold().strip(), album.casefold().strip(), str(int(duration or 0))))
     hit = _cache.get(key)
     if hit and not force and time.time() - hit[0] < (HIT_TTL if hit[1] else MISS_TTL):
         return {"result": hit[1], "attempts": [{"provider": "cache", "status": "hit" if hit[1] else "cached-miss"}]}
