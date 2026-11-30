@@ -30,3 +30,10 @@
 .rex-admin-pending{color:#e8bd7d}
 .rex-admin-directory-foot{color:#777984;font-size:10px;margin-top:12px}
 @media(max-width:760px){.rex-admin-live-grid{grid-template-columns:1fr}.rex-admin-live-card{padding:16px}.rex-admin-live-card>strong{font-size:36px}}
+
+/* Admin is a normal document page, unlike the fixed music-player shell. */
+html:has(.rex-admin),html:has(.rex-admin-login),
+body:has(.rex-admin),body:has(.rex-admin-login){height:auto;min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+#app:has(.rex-admin),#app:has(.rex-admin-login){min-height:100vh;}
+.rex-admin{min-height:100vh;overflow:visible;}
+.rex-admin-login{min-height:100vh;}
