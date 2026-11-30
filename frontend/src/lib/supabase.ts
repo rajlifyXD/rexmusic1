@@ -20,6 +20,16 @@ export type RexSession = {
   user: AuthUser;
 };
 type AuthResult<T> = { data: T; error: Error | null };
+class AuthRequestError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status: number, code = '') {
+    super(message);
+    this.name = 'AuthRequestError';
+    this.status = status;
+    this.code = code;
+  }
+}
 type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED';
 type Listener = (event: AuthEvent, session: RexSession | null) => void;
 
@@ -57,7 +67,11 @@ async function authRequest(path: string, payload?: Record<string, unknown>, acce
     ...(payload ? { body: JSON.stringify(payload) } : {}),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.msg || data.message || data.error_description || data.error || 'Supabase Auth request failed.');
+  if (!response.ok) throw new AuthRequestError(
+    data.msg || data.message || data.error_description || data.error || 'Supabase Auth request failed.',
+    response.status,
+    String(data.code || data.error_code || data.error || ''),
+  );
   return data;
 }
 async function refreshSession(session: RexSession): Promise<RexSession | null> {
@@ -67,8 +81,24 @@ async function refreshSession(session: RexSession): Promise<RexSession | null> {
       const data = await authRequest('/auth/v1/token?grant_type=refresh_token', { refresh_token: session.refresh_token });
       const next = { ...data, expires_at: data.expires_at || Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600) } as RexSession;
       saveSession(next); emit('TOKEN_REFRESHED', next); return next;
-    } catch {
-      saveSession(null); emit('SIGNED_OUT', null); return null;
+    } catch (error) {
+      // A temporary offline/network/API failure must never erase a valid stored
+      // refresh token. Only a definitive invalid/revoked refresh token signs out.
+      const authError = error instanceof AuthRequestError ? error : null;
+      const message = error instanceof Error ? error.message : '';
+      const invalidToken = Boolean(authError && (
+        authError.status === 401 ||
+        (authError.status === 400 && /invalid_grant|refresh.?token.*(invalid|expired|not found|revoked)|token_not_found/i.test(
+          `${authError.code} ${message}`,
+        ))
+      ));
+      if (invalidToken) {
+        saveSession(null);
+        emit('SIGNED_OUT', null);
+        return null;
+      }
+      console.warn('[REX auth] Session refresh failed temporarily; keeping the saved session.', message);
+      return session;
     } finally { refreshPromise = null; }
   })();
   return refreshPromise;
@@ -114,10 +144,18 @@ if (typeof window !== 'undefined' && supabaseConfigured) {
     currentSession = readSession();
     emit(currentSession ? 'SIGNED_IN' : 'SIGNED_OUT', currentSession);
   });
-  window.setInterval(() => {
+  const refreshIfNeeded = () => {
     const session = currentSession || readSession();
-    if (session && session.expires_at <= Math.floor(Date.now() / 1000) + 120) void refreshSession(session);
-  }, 30_000);
+    if (session && session.expires_at <= Math.floor(Date.now() / 1000) + 120) {
+      void refreshSession(session);
+    }
+  };
+  window.setInterval(refreshIfNeeded, 30_000);
+  window.addEventListener('online', refreshIfNeeded);
+  window.addEventListener('pageshow', refreshIfNeeded);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshIfNeeded();
+  });
 }
 
 export const supabase = supabaseConfigured ? { auth } : null;
