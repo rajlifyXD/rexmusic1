@@ -1421,8 +1421,7 @@ def admin_status(authorization: str | None = Header(default=None)):
     }
 
 
-@app.get("/api/admin/metrics")
-def _latest_timestamp(*values: Any) -> str | None:
+def _latest_timestamp(*values) -> str | None:
     parsed = []
     for value in values:
         if not value:
