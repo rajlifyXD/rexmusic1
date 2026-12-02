@@ -11,7 +11,7 @@ type AdminStatus = {
   disk: { total_gb: number; free_gb: number; used_percent: number } | null;
 };
 type ServerLog = { time: string; message: string };
-type AdminMetrics = { active_listeners: number; listeners: { id: string; username: string; display_name: string; avatar: string; last_seen: number }[]; streams_running: number; streams: { video_id: string; started_at: number; elapsed_seconds: number }[]; registered_users: number; users: { id: string; username: string; display_name: string; created_at?: string; last_sign_in_at?: string; confirmed: boolean }[]; users_notice?: string | null };
+type AdminMetrics = { active_listeners: number; listeners: { id: string; username: string; display_name: string; avatar: string; last_seen: number }[]; streams_running: number; streams: { video_id: string; started_at: number; elapsed_seconds: number; username?: string; display_name?: string }[]; registered_users: number; users: { id: string; username: string; display_name: string; created_at?: string; last_sign_in_at?: string; confirmed: boolean }[]; users_notice?: string | null };
 type Tab = 'server' | 'browser';
 const TOKEN_KEY = 'rex.admin.token.session';
 
@@ -140,14 +140,14 @@ export default function AdminApp() {
       <article className="rex-admin-live-card">
         <div className="rex-admin-live-card-head"><span className="rex-admin-eyebrow">PLAYBACK</span><span className="rex-admin-live"><i/> LIVE</span></div>
         <strong>{metrics?.streams_running ?? '—'}</strong><b>Streams running</b>
-        <small>Concurrent audio responses currently being served</small>
-        <div className="rex-admin-live-list">{(metrics?.streams ?? []).slice(0,8).map((stream,index) => <div className="rex-admin-stream" key={stream.video_id + index}><span className="rex-admin-stream-wave">♫</span><span><b>{stream.video_id}</b><small>Streaming for {stream.elapsed_seconds}s</small></span><em>PLAYING</em></div>)}{metrics && metrics.streams.length === 0 && <div className="rex-admin-no-data">No audio streams running at this moment.</div>}</div>
+        <small>Signed-in listeners currently reporting active audio playback</small>
+        <div className="rex-admin-live-list">{(metrics?.streams ?? []).slice(0,8).map((stream,index) => <div className="rex-admin-stream" key={stream.video_id + index}><span className="rex-admin-stream-wave">♫</span><span><b>{stream.video_id}</b><small>{stream.display_name || stream.username || 'Listener'} · Playing for {stream.elapsed_seconds}s</small></span><em>PLAYING</em></div>)}{metrics && metrics.streams.length === 0 && <div className="rex-admin-no-data">No active playback sessions right now.</div>}</div>
       </article>
     </section>
     <section className="rex-admin-users">
       <div className="rex-admin-users-head"><div><span className="rex-admin-eyebrow">ACCOUNT DIRECTORY</span><h2>Everyone on REX</h2><p>{metrics?.registered_users ?? "—"} registered accounts · private admin view</p></div><span className="rex-admin-user-count">{metrics?.registered_users ?? "—"} USERS</span></div>
       {metrics?.users_notice && <div className="rex-admin-error"><AlertTriangle size={15}/>{metrics.users_notice}</div>}
-      <div className="rex-admin-user-table-wrap"><table className="rex-admin-user-table"><thead><tr><th>LISTENER</th><th>USERNAME</th><th>LAST SIGN IN</th><th>ACCOUNT</th></tr></thead><tbody>{(metrics?.users ?? []).map(user => <tr key={user.id}><td><b>{user.display_name}</b></td><td>@{user.username}</td><td>{user.last_sign_in_at ? formatTime(user.last_sign_in_at) : "Never"}</td><td><span className={user.confirmed ? "rex-admin-confirmed" : "rex-admin-pending"}>{user.confirmed ? "CONFIRMED" : "PENDING"}</span></td></tr>)}{metrics && metrics.users.length === 0 && <tr><td colSpan={4} className="rex-admin-no-data">No accounts returned.</td></tr>}</tbody></table></div>
+      <div className="rex-admin-user-table-wrap"><table className="rex-admin-user-table"><thead><tr><th>LISTENER</th><th>USERNAME</th><th>LAST LOGIN</th><th>ACCOUNT</th></tr></thead><tbody>{(metrics?.users ?? []).map(user => <tr key={user.id}><td><b>{user.display_name}</b></td><td>@{user.username}</td><td>{user.last_sign_in_at ? formatTime(user.last_sign_in_at) : "Never"}</td><td><span className={user.confirmed ? "rex-admin-confirmed" : "rex-admin-pending"}>{user.confirmed ? "CONFIRMED" : "PENDING"}</span></td></tr>)}{metrics && metrics.users.length === 0 && <tr><td colSpan={4} className="rex-admin-no-data">No accounts returned.</td></tr>}</tbody></table></div>
       <div className="rex-admin-directory-foot">Account details are fetched from Supabase Auth and REX profiles. No passwords or recovery codes are exposed.</div>
     </section>
     <section className="rex-admin-details">
