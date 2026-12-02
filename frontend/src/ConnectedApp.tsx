@@ -516,7 +516,7 @@ function DetailPage({ kind, id, navigate, onPlay, library, onLibraryRefresh }: {
     event.preventDefault(); const name = playlistDraft.trim();
     if (kind !== 'mine' || !name || name.length > 80 || playlistBusy) return;
     setPlaylistBusy(true); setPlaylistError('');
-    try { await api.renamePlaylist(id, name); setData(current => current && typeof current === 'object' ? { ...current as Record<string, unknown>, name } : current); setEditingPlaylist(false); onLibraryRefresh(); }
+    try { await api.renamePlaylist(id, name); setData((current: unknown) => current && typeof current === 'object' ? { ...current as Record<string, unknown>, name } : current); setEditingPlaylist(false); onLibraryRefresh(); }
     catch (failure) { setPlaylistError((failure as Error).message || 'Could not rename playlist.'); }
     finally { setPlaylistBusy(false); }
   };
@@ -528,7 +528,7 @@ function DetailPage({ kind, id, navigate, onPlay, library, onLibraryRefresh }: {
   };
   const removePlaylistTrack = async (track: RexTrack) => {
     if (kind !== 'mine' || playlistBusy) return; setPlaylistBusy(true); setPlaylistError('');
-    try { await api.removeFromPlaylist(id, track.videoId); setData(current => current && typeof current === 'object' ? { ...current as Record<string, unknown>, tracks: ((current as { tracks?: RexTrack[] }).tracks ?? []).filter(item => item.videoId !== track.videoId) } : current); onLibraryRefresh(); }
+    try { await api.removeFromPlaylist(id, track.videoId); setData((current: unknown) => current && typeof current === 'object' ? { ...current as Record<string, unknown>, tracks: ((current as { tracks?: RexTrack[] }).tracks ?? []).filter(item => item.videoId !== track.videoId) } : current); onLibraryRefresh(); }
     catch (failure) { setPlaylistError((failure as Error).message || 'Could not remove song.'); }
     finally { setPlaylistBusy(false); }
   };
