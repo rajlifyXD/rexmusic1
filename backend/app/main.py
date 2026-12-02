@@ -1043,12 +1043,11 @@ def auth_login_event(request: Request):
     """Record a successful REX login independently of the browser/device."""
     user = sb.current_user(request)
     signed_in_at = datetime.now(timezone.utc).isoformat()
-    sb.admin_rest(
-        "profiles",
-        method="PATCH",
-        params={"id": f"eq.{user['id']}"},
-        payload={"updated_at": signed_in_at},
-        prefer="return=minimal",
+    sb.request(
+        f"/auth/v1/admin/users/{user['id']}",
+        method="PUT",
+        admin=True,
+        payload={"app_metadata": {"rex_last_login_at": signed_in_at}},
     )
     return {"ok": True, "last_sign_in_at": signed_in_at}
 
@@ -1465,7 +1464,7 @@ def admin_metrics(authorization: str | None = Header(default=None)):
         auth_data = sb.request("/auth/v1/admin/users?page=1&per_page=1000", admin=True)
         auth_users = auth_data.get("users", []) if isinstance(auth_data, dict) else []
         profiles = sb.admin_rest("profiles", params={
-            "select": "id,username,display_name,avatar_key,updated_at",
+            "select": "id,username,display_name,avatar_key",
             "limit": "1000",
         }) or []
         by_id = {row.get("id"): row for row in profiles}
@@ -1477,7 +1476,10 @@ def admin_metrics(authorization: str | None = Header(default=None)):
                 "username": profile.get("username") or metadata.get("rex_username") or "listener",
                 "display_name": profile.get("display_name") or profile.get("username") or "Listener",
                 "created_at": account.get("created_at"),
-                "last_sign_in_at": _latest_timestamp(account.get("last_sign_in_at"), profile.get("updated_at")),
+                "last_sign_in_at": _latest_timestamp(
+                    account.get("last_sign_in_at"),
+                    (account.get("app_metadata") or {}).get("rex_last_login_at"),
+                ),
                 "confirmed": bool(account.get("email_confirmed_at")),
             })
         users.sort(key=lambda row: row.get("last_sign_in_at") or row.get("created_at") or "", reverse=True)
