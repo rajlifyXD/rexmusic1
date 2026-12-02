@@ -1043,11 +1043,14 @@ def auth_login_event(request: Request):
     """Record a successful REX login independently of the browser/device."""
     user = sb.current_user(request)
     signed_in_at = datetime.now(timezone.utc).isoformat()
+    existing_app_metadata = user.get("app_metadata")
+    app_metadata = dict(existing_app_metadata) if isinstance(existing_app_metadata, dict) else {}
+    app_metadata["rex_last_login_at"] = signed_in_at
     sb.request(
         f"/auth/v1/admin/users/{user['id']}",
         method="PUT",
         admin=True,
-        payload={"app_metadata": {"rex_last_login_at": signed_in_at}},
+        payload={"app_metadata": app_metadata},
     )
     return {"ok": True, "last_sign_in_at": signed_in_at}
 
