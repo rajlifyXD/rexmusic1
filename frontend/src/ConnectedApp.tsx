@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft, AudioLines, Check, ChevronRight, Clock3, Disc3, Download, Globe2, Heart, HeartHandshake, Headphones,
   Home, Info, ListMusic, Maximize2, Minimize2, MoreHorizontal, Pause, Play,
-  Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, X, Copy, ExternalLink, type LucideIcon,
+  Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, X, Copy, ExternalLink, Pencil, Trash2, type LucideIcon,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { api, img } from './api';
@@ -496,10 +496,12 @@ function ArtistDetailContent({ data, navigate, onPlay, isSaved, saving, onToggle
 function DetailPage({ kind, id, navigate, onPlay, library, onLibraryRefresh }: { kind: NonNullable<Route['detailKind']>; id: string; navigate: (path: string) => void; onPlay: (t: RexTrack) => void; library: BackendLibrary | null; onLibraryRefresh: () => void }) {
   const [data, setData] = useState<unknown>(null); const [error, setError] = useState(''); const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false); const [saveError, setSaveError] = useState('');
+  const [editingPlaylist, setEditingPlaylist] = useState(false); const [playlistDraft, setPlaylistDraft] = useState('');
+  const [playlistBusy, setPlaylistBusy] = useState(false); const [playlistError, setPlaylistError] = useState('');
   const artistName = kind === 'artist' ? new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('name') ?? '' : '';
   useEffect(() => { let active = true; setLoading(true); setError(''); setData(null);
     const task: Promise<unknown> = kind === 'album' ? api.album(id) : kind === 'artist' ? api.artist(id, artistName) : kind === 'playlist' ? api.playlist(id) : kind === 'mine' ? api.localPlaylist(id) : api.mood(id, new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('t') ?? '');
-    task.then(value => { if (active) setData(value); }).catch(e => { if (active) setError((e as Error).message || 'Could not load this page.'); }).finally(() => { if (active) setLoading(false); });
+    task.then(value => { if (active) { setData(value); if (kind === 'mine') setPlaylistDraft(String((value as { name?: string }).name ?? '')); } }).catch(e => { if (active) setError((e as Error).message || 'Could not load this page.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [kind, id, artistName]);
   if (loading) return <div className="rx-page"><div className="rx-loading-inline"><span className="rx-loading-dot"/>Loading music…</div></div>;
@@ -510,6 +512,26 @@ function DetailPage({ kind, id, navigate, onPlay, library, onLibraryRefresh }: {
   const subtitle = String(value.artist ?? value.author ?? value.description ?? (kind === 'mine' ? `${tracks.length} songs` : ''));
   const thumb = typeof value.thumb === 'string' ? value.thumb : '';
   const playAll = () => { if (tracks.length) playQueue(tracks); };
+  const renameLocalPlaylist = async (event: FormEvent) => {
+    event.preventDefault(); const name = playlistDraft.trim();
+    if (kind !== 'mine' || !name || name.length > 80 || playlistBusy) return;
+    setPlaylistBusy(true); setPlaylistError('');
+    try { await api.renamePlaylist(id, name); setData(current => current && typeof current === 'object' ? { ...current as Record<string, unknown>, name } : current); setEditingPlaylist(false); onLibraryRefresh(); }
+    catch (failure) { setPlaylistError((failure as Error).message || 'Could not rename playlist.'); }
+    finally { setPlaylistBusy(false); }
+  };
+  const deleteLocalPlaylist = async () => {
+    if (kind !== 'mine' || playlistBusy || !window.confirm('Delete this playlist? This cannot be undone.')) return;
+    setPlaylistBusy(true); setPlaylistError('');
+    try { await api.deletePlaylist(id); await onLibraryRefresh(); navigate('/library?tab=playlists'); }
+    catch (failure) { setPlaylistError((failure as Error).message || 'Could not delete playlist.'); setPlaylistBusy(false); }
+  };
+  const removePlaylistTrack = async (track: RexTrack) => {
+    if (kind !== 'mine' || playlistBusy) return; setPlaylistBusy(true); setPlaylistError('');
+    try { await api.removeFromPlaylist(id, track.videoId); setData(current => current && typeof current === 'object' ? { ...current as Record<string, unknown>, tracks: ((current as { tracks?: RexTrack[] }).tracks ?? []).filter(item => item.videoId !== track.videoId) } : current); onLibraryRefresh(); }
+    catch (failure) { setPlaylistError((failure as Error).message || 'Could not remove song.'); }
+    finally { setPlaylistBusy(false); }
+  };
   const cards = Array.isArray(value.results) ? value.results as RexCard[] : [];
   const canSave = kind === 'album' || kind === 'artist' || kind === 'playlist';
   const savedList = canSave ? (library?.saved[kind] ?? []) : [];
@@ -528,9 +550,10 @@ function DetailPage({ kind, id, navigate, onPlay, library, onLibraryRefresh }: {
   };
   if (kind === 'artist') return <ArtistDetailContent data={value as ArtistPageData} navigate={navigate} onPlay={onPlay} isSaved={isSaved} saving={saving} onToggleSave={() => void toggleSave()} saveStatus={saveError}/>;
   return <div className="rx-page rx-detail-page"><header className="rx-settings-header"><button onClick={() => navigate('/search')} aria-label="Back"><ArrowLeft size={25}/></button><h1>{title}</h1></header>
-    <div className="rx-detail-hero">{thumb ? <img crossOrigin="anonymous" src={asset(thumb)} alt="" decoding="async" loading="lazy" /> : <span className="rx-detail-art-placeholder"><Disc3 size={44}/></span>}<div><b>{title}</b><small>{subtitle}</small><div className="rx-detail-actions"><BubbleAction onClick={playAll} disabled={!tracks.length}><Play size={15} fill="currentColor"/> Play</BubbleAction>{canSave && <BubbleAction disabled={saving} onClick={() => void toggleSave()}>{isSaved ? <Check size={15}/> : <Plus size={15}/>} {saving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}</BubbleAction>}</div></div></div>
-    {saveError && <p className="rx-detail-save-status" role="status">{saveError}</p>}
-    {tracks.length > 0 && <><div className="rx-section-title"><h2>Tracks</h2><button onClick={playAll}>Play all <Play size={14}/></button></div>{tracks.map((track, index) => <button key={track.videoId} className="rx-original-result" onClick={() => onPlay(track)}><img crossOrigin="anonymous" src={asset(track.thumb)} alt="" decoding="async" loading="lazy" /><span><b>{track.title}</b><small>{track.artist}</small></span><Play size={17}/></button>)}</>}
+    <div className="rx-detail-hero">{thumb ? <img crossOrigin="anonymous" src={asset(thumb)} alt="" decoding="async" loading="lazy" /> : <span className="rx-detail-art-placeholder"><Disc3 size={44}/></span>}<div><b>{title}</b><small>{subtitle}</small><div className="rx-detail-actions"><BubbleAction onClick={playAll} disabled={!tracks.length}><Play size={15} fill="currentColor"/> Play</BubbleAction>{canSave && <BubbleAction disabled={saving} onClick={() => void toggleSave()}>{isSaved ? <Check size={15}/> : <Plus size={15}/>} {saving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}</BubbleAction>}{kind === 'mine' && <><BubbleAction disabled={playlistBusy} onClick={() => { setPlaylistDraft(title); setEditingPlaylist(value => !value); }}><Pencil size={14}/> Edit</BubbleAction><BubbleAction disabled={playlistBusy} onClick={() => void deleteLocalPlaylist()}><Trash2 size={14}/> Delete</BubbleAction></>}</div></div></div>
+    {kind === 'mine' && editingPlaylist && <form className="rx-library-create-form" onSubmit={renameLocalPlaylist}><input value={playlistDraft} onChange={event => setPlaylistDraft(event.target.value)} maxLength={80} aria-label="Playlist name" placeholder="Playlist name"/><BubbleAction type="submit" disabled={playlistBusy || !playlistDraft.trim()}>{playlistBusy ? 'Saving…' : 'Save name'}</BubbleAction><button type="button" className="rx-back-link" onClick={() => setEditingPlaylist(false)}>Cancel</button></form>}
+    {(saveError || playlistError) && <p className="rx-detail-save-status" role="status">{playlistError || saveError}</p>}
+    {tracks.length > 0 && <><div className="rx-section-title"><h2>Tracks</h2><button onClick={playAll}>Play all <Play size={14}/></button></div>{tracks.map((track, index) => kind === 'mine' ? <div key={track.videoId} className="rx-search-track-row"><button className="rx-original-result rx-search-track-main" onClick={() => onPlay(track)}><img crossOrigin="anonymous" src={asset(track.thumb)} alt="" decoding="async" loading="lazy"/><span><b>{track.title}</b><small>{track.artist}</small></span><Play size={17}/></button><button type="button" className="rx-search-add-button" disabled={playlistBusy} onClick={() => void removePlaylistTrack(track)} aria-label={`Remove ${track.title} from playlist`} title="Remove from playlist"><Trash2 size={17}/></button></div> : <button key={track.videoId} className="rx-original-result" onClick={() => onPlay(track)}><img crossOrigin="anonymous" src={asset(track.thumb)} alt="" decoding="async" loading="lazy" /><span><b>{track.title}</b><small>{track.artist}</small></span><Play size={17}/></button>)}</>}
     {cards.map(card => <button className="rx-original-result" key={`${card.type}-${card.id}`} onClick={() => navigate(`/${card.type}/${encodeURIComponent(card.id)}`)}><img crossOrigin="anonymous" src={asset(card.thumb)} alt="" decoding="async" loading="lazy" /><span><b>{card.title}</b><small>{card.type} · {card.subtitle ?? ''}</small></span><ChevronRight size={18}/></button>)}
     {!tracks.length && !cards.length && <div className="rx-empty-state"><Disc3 size={25}/><b>Nothing to show here yet.</b></div>}
   </div>;
