@@ -98,10 +98,11 @@ export const recoverImage = (image: HTMLImageElement, original?: string) => {
 };
 
 export const api = {
-  presence: () => req<{ ok: boolean }>('/api/presence', { method: 'POST' }),
+  presence: (isPlaying = false, videoId: string | null = null) => req<{ ok: boolean }>('/api/presence', j('POST', { is_playing: isPlaying, video_id: videoId })),
   auth: {
     register: (username: string, password: string) => req<{ email: string; username: string; recoveryCode: string }>('/api/auth/register', j('POST', { username, password })),
     recover: (username: string, recoveryCode: string, newPassword: string) => req<{ email: string; username: string; recoveryCode: string }>('/api/auth/recover', j('POST', { username, recoveryCode, newPassword })),
+    loginEvent: () => req<{ ok: boolean; last_sign_in_at: string }>('/api/auth/login-event', { method: 'POST' }),
     me: () => req<{ profile: { id: string; username: string; displayName: string; avatar: string } }>('/api/auth/me'),
   },
   health: () => req<{ ok: boolean; service: string; database: 'ready' | 'unavailable'; streaming: 'ready' | 'unavailable'; engine: string }>('/api/health'),
