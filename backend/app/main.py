@@ -1038,6 +1038,21 @@ def auth_recover(request: Request, body: dict = Body(...)):
     )
 
 
+@app.post("/api/auth/login-event")
+def auth_login_event(request: Request):
+    """Record a successful REX login independently of the browser/device."""
+    user = sb.current_user(request)
+    signed_in_at = datetime.now(timezone.utc).isoformat()
+    sb.admin_rest(
+        "profiles",
+        method="PATCH",
+        params={"id": f"eq.{user['id']}"},
+        payload={"updated_at": signed_in_at},
+        prefer="return=minimal",
+    )
+    return {"ok": True, "last_sign_in_at": signed_in_at}
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     user = sb.current_user(request)
@@ -1314,17 +1329,32 @@ def put_offset(video_id: str, request: Request, body: dict = Body(...)):
 
 # ---------------- private admin diagnostics ----------------
 @app.post("/api/presence")
-def presence_heartbeat(request: Request):
+def presence_heartbeat(request: Request, body: dict = Body(default={})):
     user = sb.current_user(request)
     profile = sb.client_profile(user)
     now = time.time()
+    video_id = str(body.get("video_id") or "").strip()
+    is_playing = bool(body.get("is_playing")) and bool(re.fullmatch(r"[A-Za-z0-9_-]{6,32}", video_id))
+    if not is_playing:
+        video_id = ""
     with _ADMIN_PRESENCE_LOCK:
+        previous = _ADMIN_PRESENCE.get(user["id"], {})
+        if is_playing:
+            if previous.get("is_playing") and previous.get("video_id") == video_id:
+                playback_started_at = previous.get("playback_started_at") or now
+            else:
+                playback_started_at = now
+        else:
+            playback_started_at = None
         _ADMIN_PRESENCE[user["id"]] = {
             "id": user["id"],
             "username": profile.get("username", "listener"),
             "display_name": profile.get("displayName", "Listener"),
             "avatar": profile.get("avatar", "rex-portrait-01"),
             "last_seen": now,
+            "is_playing": is_playing,
+            "video_id": video_id or None,
+            "playback_started_at": playback_started_at,
         }
     return {"ok": True}
 
@@ -1392,6 +1422,22 @@ def admin_status(authorization: str | None = Header(default=None)):
 
 
 @app.get("/api/admin/metrics")
+def _latest_timestamp(*values: Any) -> str | None:
+    parsed = []
+    for value in values:
+        if not value:
+            continue
+        try:
+            stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            parsed.append((stamp, str(value)))
+        except (TypeError, ValueError):
+            continue
+    return max(parsed, key=lambda item: item[0])[1] if parsed else None
+
+
+@app.get("/api/admin/metrics")
 def admin_metrics(authorization: str | None = Header(default=None)):
     _require_admin_token(authorization)
     now = time.time()
@@ -1400,12 +1446,19 @@ def admin_metrics(authorization: str | None = Header(default=None)):
             if now - row["last_seen"] > 90:
                 _ADMIN_PRESENCE.pop(uid, None)
         listeners = sorted(_ADMIN_PRESENCE.values(), key=lambda row: row["last_seen"], reverse=True)
-    with _ACTIVE_STREAMS_LOCK:
-        streams = [
-            {"video_id": row["video_id"], "started_at": row["started_at"],
-             "elapsed_seconds": max(0, int(now - row["started_at"]))}
-            for row in _ACTIVE_STREAMS.values()
-        ]
+    # Count actual playback heartbeats rather than HTTP byte-range responses.
+    # Browsers buffer audio and can finish an HTTP response while playback continues.
+    streams = [
+        {
+            "video_id": row["video_id"],
+            "started_at": row["playback_started_at"],
+            "elapsed_seconds": max(0, int(now - row["playback_started_at"])),
+            "username": row.get("username", "listener"),
+            "display_name": row.get("display_name", "Listener"),
+        }
+        for row in listeners
+        if row.get("is_playing") and row.get("video_id") and row.get("playback_started_at")
+    ]
 
     users = []
     users_notice = None
@@ -1413,7 +1466,7 @@ def admin_metrics(authorization: str | None = Header(default=None)):
         auth_data = sb.request("/auth/v1/admin/users?page=1&per_page=1000", admin=True)
         auth_users = auth_data.get("users", []) if isinstance(auth_data, dict) else []
         profiles = sb.admin_rest("profiles", params={
-            "select": "id,username,display_name,avatar_key",
+            "select": "id,username,display_name,avatar_key,updated_at",
             "limit": "1000",
         }) or []
         by_id = {row.get("id"): row for row in profiles}
@@ -1425,7 +1478,7 @@ def admin_metrics(authorization: str | None = Header(default=None)):
                 "username": profile.get("username") or metadata.get("rex_username") or "listener",
                 "display_name": profile.get("display_name") or profile.get("username") or "Listener",
                 "created_at": account.get("created_at"),
-                "last_sign_in_at": account.get("last_sign_in_at"),
+                "last_sign_in_at": _latest_timestamp(account.get("last_sign_in_at"), profile.get("updated_at")),
                 "confirmed": bool(account.get("email_confirmed_at")),
             })
         users.sort(key=lambda row: row.get("last_sign_in_at") or row.get("created_at") or "", reverse=True)
