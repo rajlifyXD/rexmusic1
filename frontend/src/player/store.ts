@@ -71,12 +71,16 @@ function mediaMetadata(t: Track) {
 }
 
 export function initPlayer() {
+  preferBackgroundPlaybackSession();
   if (audio) return;
   try { audio = new Audio(); } catch (error) {
     set({ error: `Audio is unavailable in this browser: ${(error as Error)?.message ?? 'unknown error'}` });
     return;
   }
-  audio.preload = 'auto';\n  // Keep playback on the native media-element path (not Web Audio), which\n  // is the most compatible route for iOS lock-screen audio.\n  audio.setAttribute('playsinline', '');
+  audio.preload = 'auto';
+  // Keep playback on the native media-element path (not Web Audio), which
+  // is the most compatible route for iOS lock-screen audio.
+  audio.setAttribute('playsinline', '');
   audio.volume = Math.max(0, Math.min(1, state.volume / 100));
   audio.addEventListener('loadedmetadata', () => set({ ready: true, duration: Number.isFinite(audio?.duration) ? audio!.duration : state.duration }));
   audio.addEventListener('durationchange', () => set({ duration: Number.isFinite(audio?.duration) ? audio!.duration : state.duration }));
@@ -161,6 +165,7 @@ async function openTrackStream(t: Track, token: number, position = 0, resume = t
 
     if (resume) {
       try {
+        preferBackgroundPlaybackSession();
         await audio.play();
       } catch (playError) {
         const error = playError as Error;
@@ -221,7 +226,7 @@ export async function toggle() {
   clearPendingSeekResume();
   if (!audio.paused) audio.pause();
   else {
-    try { await audio.play(); } catch (e) { set({ error: `Playback could not start: ${(e as Error).message}` }); }
+    try { preferBackgroundPlaybackSession(); await audio.play(); } catch (e) { set({ error: `Playback could not start: ${(e as Error).message}` }); }
   }
 }
 export function seek(s: number) {
