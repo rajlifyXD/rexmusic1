@@ -619,6 +619,8 @@ export default function ConnectedApp() {
   const [library, setLibrary] = useState<BackendLibrary | null>(null); const [libraryLoading, setLibraryLoading] = useState(true);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const likedTracks = usePlayerSel(state => state.liked);
+  const playerPlaying = usePlayerSel(state => state.playing);
+  const playingVideoId = usePlayerSel(state => state.queue[state.index]?.videoId ?? null);
   const notify = useCallback((message: string) => setToast(message), []);
   const navigate = useCallback((path: string) => { window.location.hash = `#${path}`; setRoute(routeFromHash()); }, []);
   const refreshLibrary = useCallback(async () => { if (!authSession) { setLibrary(null); setLibraryLoading(false); return; } setLibraryLoading(true); try { const data = await api.library(); setLibrary(data); } catch { setLibrary(null); } finally { setLibraryLoading(false); } }, [authSession]);
@@ -637,15 +639,19 @@ export default function ConnectedApp() {
 
   useEffect(() => { void refreshLibrary(); }, [likedTracks, authSession?.user.id, refreshLibrary]);
 
-  // Signed-in presence heartbeat; admin telemetry expires tabs after 90 seconds.
+  // Presence tracks online accounts; the same heartbeat reports actual playback
+  // so the admin console does not confuse buffered HTTP responses with listening.
   useEffect(() => {
     if (!authSession) return;
     let active = true;
-    const beat = () => { if (active) void api.presence().catch(() => undefined); };
+    const isPlaying = playerPlaying && Boolean(playingVideoId);
+    const beat = () => {
+      if (active) void api.presence(isPlaying, isPlaying ? playingVideoId : null).catch(() => undefined);
+    };
     beat();
     const timer = window.setInterval(beat, 25_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [authSession?.user.id]);
+  }, [authSession?.user.id, playerPlaying, playingVideoId]);
   useEffect(() => {
     const refresh = () => { void refreshLibrary(); };
     window.addEventListener('rex-library-updated', refresh);
