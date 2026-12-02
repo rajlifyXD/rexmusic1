@@ -33,6 +33,7 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (reco
         if (!/^[a-z0-9_]{3,24}$/.test(normalized)) throw new Error('Username must be 3–24 characters: lowercase letters, numbers, or underscores.');
         const { error: authError } = await supabase.auth.signInWithPassword({ email: usernameEmail(normalized), password });
         if (authError) throw new Error('Username or password is incorrect.');
+        void api.auth.loginEvent().catch(() => undefined);
         onAuthenticated();
       } else if (mode === 'signup') {
         if (!/^[a-z0-9_]{3,24}$/.test(normalized)) throw new Error('Username must be 3–24 characters: lowercase letters, numbers, or underscores.');
@@ -41,12 +42,14 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (reco
         const created = await api.auth.register(normalized, password);
         const { error: authError } = await supabase.auth.signInWithPassword({ email: created.email, password });
         if (authError) throw new Error('Your account was created, but automatic sign-in failed. Please return to Log in and sign in with your new username and password. Keep the recovery code below safe: ' + created.recoveryCode);
+        void api.auth.loginEvent().catch(() => undefined);
         onAuthenticated(created.recoveryCode);
       } else {
         if (newPassword.length < 8) throw new Error('New password must be at least 8 characters.');
         const recovered = await api.auth.recover(normalized, recoveryCode, newPassword);
         const { error: authError } = await supabase.auth.signInWithPassword({ email: recovered.email, password: newPassword });
         if (authError) throw new Error('Password reset worked, but automatic sign-in failed. Please log in with your new password. Your new recovery code is: ' + recovered.recoveryCode);
+        void api.auth.loginEvent().catch(() => undefined);
         onAuthenticated(recovered.recoveryCode);
       }
     } catch (cause) {
