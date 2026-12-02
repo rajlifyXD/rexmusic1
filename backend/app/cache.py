@@ -1,8 +1,9 @@
 """Small bounded, thread-safe TTL cache for public YouTube Music catalogue metadata.
 
 Only deterministic provider metadata is cached. Authenticated Supabase data and
-live audio responses are deliberately excluded. Failed provider calls are never
-cached, and concurrent misses for the same key share one upstream request.
+live audio responses are deliberately excluded. Failed and empty provider
+responses are never cached, and concurrent misses for the same key share one
+upstream request.
 """
 from __future__ import annotations
 
@@ -30,6 +31,28 @@ _MAX_ENTRIES = 1500
 _cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
 _inflight: dict[str, threading.Event] = {}
 _lock = threading.RLock()
+
+
+def _has_content(value: object) -> bool:
+    """Return False for empty provider payloads, including nested empty objects.
+
+    YouTube Music can transiently return empty arrays/objects during outages or
+    throttling without raising an exception. Treating those as successful cache
+    entries makes search/home stay empty for the full TTL after the provider
+    recovers. Empty user-search results are cheap to fetch again and must not
+    poison the shared catalogue cache.
+    """
+    if value is None:
+        return False
+    if isinstance(value, dict):
+        return any(_has_content(item) for item in value.values())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_has_content(item) for item in value)
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (bytes, bytearray)):
+        return bool(value)
+    return True
 
 
 def _key(fn, args, kwargs) -> str:
@@ -65,17 +88,19 @@ def cached_call(fn, *args, **kwargs):
 
         if not leader:
             event.wait(timeout=45)
-            # Re-check the cache; if the leader failed, this caller may retry.
+            # Re-check the cache; if the leader failed or returned empty data,
+            # this caller may retry against the provider.
             continue
 
         try:
             value = fn(*args, **kwargs)
-            stored = copy.deepcopy(value)
-            with _lock:
-                _cache[key] = (time.monotonic() + ttl, stored)
-                _cache.move_to_end(key)
-                while len(_cache) > _MAX_ENTRIES:
-                    _cache.popitem(last=False)
+            if _has_content(value):
+                stored = copy.deepcopy(value)
+                with _lock:
+                    _cache[key] = (time.monotonic() + ttl, stored)
+                    _cache.move_to_end(key)
+                    while len(_cache) > _MAX_ENTRIES:
+                        _cache.popitem(last=False)
             return value
         finally:
             with _lock:
